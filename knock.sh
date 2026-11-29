@@ -44,7 +44,7 @@
 #Developed by Rung and Martinski
 #
 #-----------------------------------------------------------------------
-# Last Updated: 2026-Nov-27
+# Last Updated: 2026-Nov-29
 ########################################################################
 
 #Update Log:
@@ -106,12 +106,13 @@
 # - Changed signing algorithm to use EC P-256 keys
 # 3.3.5
 # - Removed RSA signatures, added sig verifcation with supplied pub key
+# - Increased reboot wait to 60 seconds
 #-----------------------------------------------------------------------#
 set -u
 
 readonly version=3.3.5
 readonly REV="$version"
-readonly VERS_TAG="Beta_26112802"
+readonly VERS_TAG="Beta_26112920"
 readonly INTERVAL=5
 readonly MIN_KNOCK_PORT=1024  #Avoid well-known RESERVED ports#
 readonly MULTI_PORT_KNOCK_WAIT=30
@@ -3865,7 +3866,7 @@ _SetUpServicesStart_()
 		echo >> "$servicesStart"
 	fi
 	sed -i -e "\\~${shScriptFile}~d" "$servicesStart"
-	echo "(sleep 30 && $shScriptFile -daemon) &  #Added by $shScriptName#" >> "$servicesStart"
+	echo "(sleep 60 && $shScriptFile -daemon) &  #Added by $shScriptName#" >> "$servicesStart"
 	chmod 755 "$servicesStart"
 	printf "${cm}\n"
 }
@@ -4651,8 +4652,8 @@ _ReleaseMutexFLock_
 exit 0
 
 #EOF#
-#Signed Sat Nov 28 02:47:36 UTC 2026
+#Signed Sun Nov 29 20:21:28 UTC 2026
 #-----BEGIN SIGNATURE-----
-#MEUCIGLbFK5bL4FO595t+vpNeNyH4NhpqHwROgqPy9NdiEtxAiEAlGVvz/4jScIq
-#aLLypD02Z0zt/3C7odP0rvab3LZMceU=
+#MEUCIHEhWg/O/dUY98cJTV1hpeHTK7xjwZjO76ctP8P3c90PAiEAg59fCS+7Uh+7
+#QWslF8POYfx1wMDMA+umkmb03r+3Odw=
 #-----END SIGNATURE-----
