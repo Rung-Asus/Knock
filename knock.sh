@@ -107,12 +107,14 @@
 # 3.3.5
 # - Removed RSA signatures, added sig verifcation with supplied pub key
 # - Increased reboot wait to 60 seconds
+# 3.3.6
+# - Added P-384 key to prepare for key rotation
 #-----------------------------------------------------------------------#
 set -u
 
-readonly version=3.3.5
+readonly version=3.3.6
 readonly REV="$version"
-readonly VERS_TAG="Beta_26112920"
+readonly VERS_TAG="Beta_26120223"
 readonly INTERVAL=5
 readonly MIN_KNOCK_PORT=1024  #Avoid well-known RESERVED ports#
 readonly MULTI_PORT_KNOCK_WAIT=30
@@ -1379,8 +1381,9 @@ z8HG1FRVeNtFCjNZjE/5eIygjnffdwS7Ax2PlpjI2LSx0K9lQrmukEikSQ==
 EOF
 cat <<EOF > $publickey2
 -----BEGIN PUBLIC KEY-----
-MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEKq/8Z2Pa2fs58u3WZZau2+6lQ5s3
-Jrwt1C81uMYYcS+R7gVctEsKWrHcFiwxQeVyXg8xVyTjh565+ZfCpmwYvA==
+MHYwEAYHKoZIzj0CAQYFK4EEACIDYgAECvYa3FqLkaBjhNPWDAPh/4U++ONiNrWb
+3F5mCvIKK+HMzxpk34W1pku1s1vP+N+wb4giKo8YwAy31lR/Z9zpaesfU7WqdwQm
+dsE4gFttodY8nQCGAkS7LBjBLzv0pigL
 -----END PUBLIC KEY-----
 EOF
 
@@ -4652,8 +4655,8 @@ _ReleaseMutexFLock_
 exit 0
 
 #EOF#
-#Signed Sun Nov 29 20:21:28 UTC 2026
+#Signed Wed Dec  2 23:06:04 UTC 2026
 #-----BEGIN SIGNATURE-----
-#MEUCIHEhWg/O/dUY98cJTV1hpeHTK7xjwZjO76ctP8P3c90PAiEAg59fCS+7Uh+7
-#QWslF8POYfx1wMDMA+umkmb03r+3Odw=
+#MEUCIByaLAw40lgAnpgJfFB99BCh1IZElXwSgh160BpoMEzWAiEAtq/s3nsMKJzp
+#ghOXYBTLuGZ53Td+Sy6kQbuVVWuxehM=
 #-----END SIGNATURE-----
