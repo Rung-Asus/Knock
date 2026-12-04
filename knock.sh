@@ -109,12 +109,13 @@
 # - Increased reboot wait to 60 seconds
 # 3.3.6
 # - Added P-384 key to prepare for key rotation
+# - Improved signature checking capability of external files
 #-----------------------------------------------------------------------#
 set -u
 
 readonly version=3.3.6
 readonly REV="$version"
-readonly VERS_TAG="Beta_26120223"
+readonly VERS_TAG="Beta_26120421"
 readonly INTERVAL=5
 readonly MIN_KNOCK_PORT=1024  #Avoid well-known RESERVED ports#
 readonly MULTI_PORT_KNOCK_WAIT=30
@@ -1419,6 +1420,10 @@ if [ -z $line ]; then
 fi
 local offset=$(head -n $((line - 1)) $file | wc -c)
 
+#fix for files signed with missing final newline
+sigline=$(sed -n $line'p' $file)
+offset=$((offset + ${#sigline} - ${#signblock} - 1))
+
 #Separate out original file and signing block
 head -c $offset $file > $origfile
 tail -c +$((offset + 1)) $file > $sigfile
@@ -1442,26 +1447,41 @@ rm $sigfile
 
 #Verify signature if a public kay was supplied
 if [ -f "$silentARG" ]; then
+	echo "Signing key has fingerprint:"
+	openssl pkey -pubin -in $silentARG -outform DER | sha256sum
+	echo
+	echo "Public key info:"
+	openssl pkey -in $silentARG -pubin -text -noout
+	echo
 	#Verify signature of unsigned file with supplied public key
 	openssl dgst -verify $silentARG -keyform PEM -sha256 -signature $sigfile2 $origfile >/dev/null 2>&1
 	if [ $? -eq 0 ]; then
 		rm $sigfile2
 		rm $origfile
-		echo "Good signature with public key $silentARG"
+		echo "Good signature"
 		return 0
 	else
-		echo "Verification failed with public key $silentARG"
-		return 1
+	        #Try openssl 3.x syntax (could be Ed25519 signature)
+	        openssl pkeyutl -verify -pubin -inkey $silentARG -rawin -in $origfile -sigfile $sigfile2 >/dev/null 2>&1
+	        if [ $? -eq 0 ]; then
+			rm $sigfile2
+			rm $origfile
+	                echo "Good signature (ED25519 / openssl 3.x required)"
+			return 0
+	        else
+			echo "Verification failed!"
+			return 1
+	        fi
 	fi
 fi
 
-#Verify signature of unsigned file with public key 1 (EC P-256)
+#Verify signature of unsigned file with public key 1
 openssl dgst -verify $publickey1 -keyform PEM -sha256 -signature $sigfile2 $origfile >/dev/null 2>&1
 if [ $? -eq 0 ]; then
 	[ "$silentARG" != "silent" ] && \
 	echo "Good signature with key 1"
 else
-        #Verify signature of unsigned file with public key 2 (EC P-256)
+        #Verify signature of unsigned file with public key 2
         openssl dgst -verify $publickey2 -keyform PEM -sha256 -signature $sigfile2 $origfile >/dev/null 2>&1
 	if [ $? -eq 0 ]; then
 		[ "$silentARG" != "silent" ] && \
@@ -4269,9 +4289,11 @@ then
 	if [ $# -gt 2 ] && [ -f "$3" ]
 	then
 		echo "Verifying signature of file \"$file\" with public key \"$3\""
+		echo
 		_VerifySignature_ $file "$3"
 	else
 		echo "Verifying signature of file: $file"
+		echo
 		_VerifySignature_ $file
 	fi
 	exit $?
@@ -4655,8 +4677,8 @@ _ReleaseMutexFLock_
 exit 0
 
 #EOF#
-#Signed Wed Dec  2 23:06:04 UTC 2026
+#Signed Fri Dec  4 22:03:53 UTC 2026
 #-----BEGIN SIGNATURE-----
-#MEUCIByaLAw40lgAnpgJfFB99BCh1IZElXwSgh160BpoMEzWAiEAtq/s3nsMKJzp
-#ghOXYBTLuGZ53Td+Sy6kQbuVVWuxehM=
+#MEQCIDwCFvWHhc5tVWnfsL0lRBbdmkcqtP7zInm8Kr5fxjC3AiA/4cgGj6+gblGE
+#UVPB93u++uvNc/T/do2IYDnWfuuyYQ==
 #-----END SIGNATURE-----
