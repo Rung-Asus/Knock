@@ -115,7 +115,7 @@ set -u
 
 readonly version=3.3.6
 readonly REV="$version"
-readonly VERS_TAG="Beta_26120720"
+readonly VERS_TAG="Beta_26121000"
 readonly INTERVAL=5
 readonly MIN_KNOCK_PORT=1024  #Avoid well-known RESERVED ports#
 readonly MULTI_PORT_KNOCK_WAIT=30
@@ -1461,12 +1461,12 @@ if [ -f "$silentARG" ]; then
 		echo "Good signature"
 		return 0
 	else
-	        #Try openssl 3.x syntax (could be Ed25519 or SLH-DSA-SHA2-128s signature)
+	        #Try openssl 3.x syntax (could be Ed25519, SLH-DSA-SHA2-128s, or ML-DSA-87 signature)
 	        openssl pkeyutl -verify -pubin -inkey $silentARG -rawin -in $origfile -sigfile $sigfile2 >/dev/null 2>&1
 	        if [ $? -eq 0 ]; then
 			rm $sigfile2
 			rm $origfile
-	                echo "Good signature (ED25519 or SLH-DSA-SHA2-128s -  openssl 3.x required)"
+	                echo "Good signature (ED25519/SLH-DSA-SHA2-128s/ML-DSA-87 -  openssl 3.x required)"
 			return 0
 	        else
 			echo "Verification failed!"
@@ -4677,8 +4677,8 @@ _ReleaseMutexFLock_
 exit 0
 
 #EOF#
-#Signed Mon Dec  7 20:30:35 UTC 2026
+#Signed Thu Dec 10 00:59:54 UTC 2026
 #-----BEGIN SIGNATURE-----
-#MEUCIQCXmUTh/nPaG4lVh4QICURiF7fC3Gr2PMKizmCci0WUaQIgfBXyYD9+8L5q
-#PxeCY5WnC5F9huOiPjGVA5yWlrLqFKk=
+#MEQCIBj0Cq2ILJm+ShECM5+r9Z1HerTTaeR9Ntz2llVHBmCRAiAYlhu18Ho3j7fh
+#L4ER5bc0mXKjiKahxxxBsLewqhPchw==
 #-----END SIGNATURE-----
