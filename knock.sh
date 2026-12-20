@@ -118,7 +118,7 @@ set -u
 
 readonly version=3.3.7
 readonly REV="$version"
-readonly VERS_TAG="Beta_26122000"
+readonly VERS_TAG="Beta_26122003"
 readonly INTERVAL=5
 readonly MIN_KNOCK_PORT=1024  #Avoid well-known RESERVED ports#
 readonly MULTI_PORT_KNOCK_WAIT=30
@@ -1459,7 +1459,7 @@ fi
 openssl base64 -d -in $sigfile -out $sigfile2
 rm $sigfile
 
-sigtype="Signature"
+sigtype="Signature\t"
 
 #Check if SLH-DSA-SHA2-128s sig
 if [ $(wc -c < $sigfile2) -eq $pqsigsize ]; then
@@ -1581,7 +1581,7 @@ ShowStatus()
 	printf "${dashes}\n"
 	if SignatureStatus
 	then
-		printf "|  Verify Status: ${GREENct}Valid $sigtype ${CLEARct}\t\t|\n"
+		printf "|  Verify Status: ${GREENct}Valid $sigtype ${CLEARct}\t|\n"
 	else
 		printf "|  Verify Status: ${REDct}BAD OR MISSING SIGNATURE!${CLEARct}\t|\n"
 	fi
@@ -4718,15 +4718,15 @@ _ReleaseMutexFLock_
 exit 0
 
 #EOF#
-#Signed Sun Dec 20 00:43:26 UTC 2026
+#Signed Sun Dec 20 03:39:45 UTC 2026
 #-----BEGIN LEGACY SIGNATURE-----
-#MGYCMQDNdzzEg7t2HM+Sg7ve5+tETAKtHXC2knHp3512MGnYkz/MhtV5Uc7zK6c6
-#ynu0B04CMQC5UpWh0Q3c39KSXkKyGbQtod++ZNd2gyaq491DiC+Ag1H+pyQukuWy
-#fD8k3y06KSU=
+#MGYCMQDv0JB96cDrSOjehLzhW1DvEPAKq9Zq7OJsHIKaPVZLSv6i6071uq+UCe9x
+#UAl9F9ACMQCUnyf5X7NEPWUvp/cAjVErI9a9RM1su6lIxnIJChtsHon1Gbi5ozDJ
+#QMAB/Q86eno=
 #-----END LEGACY SIGNATURE-----
-#Signed Sun Dec 20 00:44:01 UTC 2026
+#Signed Sun Dec 20 03:40:23 UTC 2026
 #-----BEGIN SIGNATURE-----
-#MGUCMQDhe0O/mig3sD16dKyYLum6slm255mPXYN8JgxZzbaeBXPUqBeGc+Z4O6jf
-#c4KQT6ACMGRSyyKagc9ZUn2YuE2zsd2gei7noYSkUSOnd6Tet/Gkhg/eZNCobtif
-#x/Kskb0n1w==
+#MGUCMA5zYQsoT7SNgQWLLaNnPXCP9qik3ia6Y2TCVbJ6tNf03FkYuF8z3R41uqZ9
+#o5tZSwIxAI4bCa8Eb2l/U8UF3dkfIP6eD+o3DBoIQXd25Bf758O4BJaomZUFp1U1
+#DVPyUe4crg==
 #-----END SIGNATURE-----
