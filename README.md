@@ -1,10 +1,10 @@
 # Knock
 Knock: Router commands for non-admin users
 
-## v3.3.6
-### Updated on 2026-Dec-10
+## v3.3.7
+### Updated on 2026-Dec-20
 ### Signing key has fingerprint:
-af5c28451bb56dda090029d3109a1216ac8992373961b450e3aa4430afb779c6
+08451f592eba16a3fad1d5d23ac6a384320e9c4cf908a65e1c1064b48ae793a4
 
 ## Installation
 ssh into your router and enter the following command:

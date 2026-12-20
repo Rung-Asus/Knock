@@ -44,7 +44,7 @@
 #Developed by Rung and Martinski
 #
 #-----------------------------------------------------------------------
-# Last Updated: 2026-Nov-29
+# Last Updated: 2026-Dec-20
 ########################################################################
 
 #Update Log:
@@ -110,12 +110,15 @@
 # 3.3.6
 # - Added P-384 key to prepare for key rotation
 # - Improved signature checking capability of external files
+# 3.3.7
+# - Added post quantum SLH-DSA-SHA2-128s signature w/ fallback to EC
+#    P-384 for routers with openssl 1.1.1
 #-----------------------------------------------------------------------#
 set -u
 
-readonly version=3.3.6
+readonly version=3.3.7
 readonly REV="$version"
-readonly VERS_TAG="Beta_26121000"
+readonly VERS_TAG="Beta_26122000"
 readonly INTERVAL=5
 readonly MIN_KNOCK_PORT=1024  #Avoid well-known RESERVED ports#
 readonly MULTI_PORT_KNOCK_WAIT=30
@@ -199,7 +202,9 @@ readonly shScriptFileUnverified="${TEMP_DIR}/$shScriptName"
 readonly publickey1="${TEMP_DIR}/pubknock1.pem"
 readonly publickey2="${TEMP_DIR}/pubknock2.pem"
 readonly signblock="-----BEGIN SIGNATURE-----"
-
+readonly signblockleg="-----BEGIN LEGACY SIGNATURE-----"
+readonly pqsigsize=7856
+sigtype=""
 
 # For Debug Logging of Port Knocks #
 logKnockEnabled=false
@@ -1370,14 +1375,25 @@ CheckFirewall()
 }
 
 _VerifySignature_()
-{
 #Verify signature embedded in file sent as parameter with either of two known public keys
+# 	or use public key sent as second parameter
+{
+ossl() #openssl verify $key $signature $file
+#Only use openssl 3.x syntax if present
+{
+if [ $(openssl version | awk '{print $2}' | head -c 1) -lt 3 ]; then
+	openssl dgst -verify "$1" -keyform PEM -sha256 -signature "$2" "$3" >/dev/null 2>&1
+else
+	openssl pkeyutl -verify -pubin -inkey "$1" -rawin -in "$3" -sigfile "$2" >/dev/null 2>&1
+fi
+return $?
+}
 
 #Export public keys
 cat <<EOF > $publickey1
 -----BEGIN PUBLIC KEY-----
-MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAESqXp/4XGeWMLRU74BxvdPnYnTGTb
-z8HG1FRVeNtFCjNZjE/5eIygjnffdwS7Ax2PlpjI2LSx0K9lQrmukEikSQ==
+MDAwCwYJYIZIAWUDBAMUAyEA34eBRibjfyXerdhoPPLaMXEYPlecjdcAVWjjI63J
+IDY=
 -----END PUBLIC KEY-----
 EOF
 cat <<EOF > $publickey2
@@ -1388,11 +1404,9 @@ dsE4gFttodY8nQCGAkS7LBjBLzv0pigL
 -----END PUBLIC KEY-----
 EOF
 
-#File to be verified with embedded signature
-local file=$1
+local file=$1 #File to be verified with embedded signature
 
 local silentARG=""
-
 if [ $# -gt 1 ] && [ -n "$2" ]
 then
 	silentARG="$2"
@@ -1421,7 +1435,7 @@ fi
 local offset=$(head -n $((line - 1)) $file | wc -c)
 
 #fix for files signed with missing final newline
-sigline=$(sed -n $line'p' $file)
+local sigline=$(sed -n $line'p' $file)
 offset=$((offset + ${#sigline} - ${#signblock} - 1))
 
 #Separate out original file and signing block
@@ -1445,7 +1459,40 @@ fi
 openssl base64 -d -in $sigfile -out $sigfile2
 rm $sigfile
 
-#Verify signature if a public kay was supplied
+sigtype="Signature"
+
+#Check if SLH-DSA-SHA2-128s sig
+if [ $(wc -c < $sigfile2) -eq $pqsigsize ]; then
+	#If not openssl 3.x, replace with legacy signature in origfile
+	if [ $(openssl version | awk '{print $2}' | head -c 1) -lt 3 ]; then
+
+                #Replace sig with legacy sig
+		cp $origfile $sigfile2
+                line=$(/bin/grep -n -F "#$signblockleg" $sigfile2\
+                        | tail -n1 | cut -d: -f1)
+
+		#Repeat extraction of signature and original file
+		offset=$(head -n $((line - 1)) $sigfile2 | wc -c)
+		head -c $offset $sigfile2 > $origfile
+		tail -c +$((offset + 1)) $sigfile2 > $sigfile
+
+		#remove comment char # from signing block
+		sed -i 's/^#// ' $sigfile
+
+		#Convert base64 signature to binary
+		openssl base64 -d -in $sigfile -out $sigfile2
+		rm $sigfile
+		sigtype="Pre-Quantum Sig"
+	else
+	        #SLH-DSA-SHA2-128s signs hash of file
+		mv $origfile $sigfile
+		sha256sum $sigfile | cut -c1-64 > $origfile
+		rm $sigfile
+		sigtype="Post-Quantum Sig"
+	fi
+fi
+
+#Verify signature if a public key was supplied
 if [ -f "$silentARG" ]; then
 	echo "Signing key has fingerprint:"
 	openssl pkey -pubin -in $silentARG -outform DER | sha256sum
@@ -1453,36 +1500,30 @@ if [ -f "$silentARG" ]; then
 	echo "Public key info:"
 	openssl pkey -in $silentARG -pubin -text -noout
 	echo
+	echo "Signature size:" $(wc -c < $sigfile2)
+	echo
 	#Verify signature of unsigned file with supplied public key
-	openssl dgst -verify $silentARG -keyform PEM -sha256 -signature $sigfile2 $origfile >/dev/null 2>&1
+	ossl $silentARG $sigfile2 $origfile
 	if [ $? -eq 0 ]; then
 		rm $sigfile2
 		rm $origfile
 		echo "Good signature"
 		return 0
 	else
-	        #Try openssl 3.x syntax (could be Ed25519, SLH-DSA-SHA2-128s, or ML-DSA-87 signature)
-	        openssl pkeyutl -verify -pubin -inkey $silentARG -rawin -in $origfile -sigfile $sigfile2 >/dev/null 2>&1
-	        if [ $? -eq 0 ]; then
-			rm $sigfile2
-			rm $origfile
-	                echo "Good signature (ED25519/SLH-DSA-SHA2-128s/ML-DSA-87 -  openssl 3.x required)"
-			return 0
-	        else
-			echo "Verification failed!"
-			return 1
-	        fi
+		echo "Verification failed!"
+		return 1
 	fi
 fi
 
 #Verify signature of unsigned file with public key 1
-openssl dgst -verify $publickey1 -keyform PEM -sha256 -signature $sigfile2 $origfile >/dev/null 2>&1
+ossl $publickey1 $sigfile2 $origfile
+
 if [ $? -eq 0 ]; then
 	[ "$silentARG" != "silent" ] && \
 	echo "Good signature with key 1"
 else
         #Verify signature of unsigned file with public key 2
-        openssl dgst -verify $publickey2 -keyform PEM -sha256 -signature $sigfile2 $origfile >/dev/null 2>&1
+	ossl $publickey2 $sigfile2 $origfile
 	if [ $? -eq 0 ]; then
 		[ "$silentARG" != "silent" ] && \
 		echo "Good signature with key 2"
@@ -1540,7 +1581,7 @@ ShowStatus()
 	printf "${dashes}\n"
 	if SignatureStatus
 	then
-		printf "|  Verify Status: ${GREENct}Valid Signature${CLEARct}\t\t|\n"
+		printf "|  Verify Status: ${GREENct}Valid $sigtype ${CLEARct}\t\t|\n"
 	else
 		printf "|  Verify Status: ${REDct}BAD OR MISSING SIGNATURE!${CLEARct}\t|\n"
 	fi
@@ -4677,8 +4718,15 @@ _ReleaseMutexFLock_
 exit 0
 
 #EOF#
-#Signed Thu Dec 10 00:59:54 UTC 2026
+#Signed Sun Dec 20 00:43:26 UTC 2026
+#-----BEGIN LEGACY SIGNATURE-----
+#MGYCMQDNdzzEg7t2HM+Sg7ve5+tETAKtHXC2knHp3512MGnYkz/MhtV5Uc7zK6c6
+#ynu0B04CMQC5UpWh0Q3c39KSXkKyGbQtod++ZNd2gyaq491DiC+Ag1H+pyQukuWy
+#fD8k3y06KSU=
+#-----END LEGACY SIGNATURE-----
+#Signed Sun Dec 20 00:44:01 UTC 2026
 #-----BEGIN SIGNATURE-----
-#MEQCIBj0Cq2ILJm+ShECM5+r9Z1HerTTaeR9Ntz2llVHBmCRAiAYlhu18Ho3j7fh
-#L4ER5bc0mXKjiKahxxxBsLewqhPchw==
+#MGUCMQDhe0O/mig3sD16dKyYLum6slm255mPXYN8JgxZzbaeBXPUqBeGc+Z4O6jf
+#c4KQT6ACMGRSyyKagc9ZUn2YuE2zsd2gei7noYSkUSOnd6Tet/Gkhg/eZNCobtif
+#x/Kskb0n1w==
 #-----END SIGNATURE-----
