@@ -113,12 +113,13 @@
 # 3.3.7
 # - Added post quantum SLH-DSA-SHA2-128s signature w/ fallback to EC
 #    P-384 for routers with openssl 1.1.1
+# - Indicated how key enforcement happens in 3.3.8
 #-----------------------------------------------------------------------#
 set -u
 
 readonly version=3.3.7
 readonly REV="$version"
-readonly VERS_TAG="Beta_26122003"
+readonly VERS_TAG="Beta_26122223"
 readonly INTERVAL=5
 readonly MIN_KNOCK_PORT=1024  #Avoid well-known RESERVED ports#
 readonly MULTI_PORT_KNOCK_WAIT=30
@@ -1425,6 +1426,16 @@ local sigfile="${TEMP_DIR}/$bn.sig"
 local sigfile2="${TEMP_DIR}/$bn.sig2"
 local origfile="${TEMP_DIR}/unsigned_$bn"
 
+#Locate legacy signature block
+line=$(/bin/grep -n -F "#$signblockleg" $file\
+   | tail -n1 | cut -d: -f1)
+
+if [ -z $line ]; then
+	[ "$silentARG" != "silent" ] && \
+	echo "Error! Legacy signature block not found."
+	return 1
+fi
+
 #Locate signature block in file
 local line=$(grep -n -F "#$signblock" $file | tail -n1 | cut -d: -f1)
 if [ -z $line ]; then
@@ -1490,6 +1501,11 @@ if [ $(wc -c < $sigfile2) -eq $pqsigsize ]; then
 		rm $sigfile
 		sigtype="Post-Quantum Sig"
 	fi
+#else
+#Uncomment after 3.3.7
+#	[ "$silentARG" != "silent" ] && \
+#	echo "Error! Post quantum signature block not found."
+#	return 1
 fi
 
 #Verify signature if a public key was supplied
@@ -4718,15 +4734,15 @@ _ReleaseMutexFLock_
 exit 0
 
 #EOF#
-#Signed Sun Dec 20 03:39:45 UTC 2026
+#Signed Tue Dec 22 23:56:35 UTC 2026
 #-----BEGIN LEGACY SIGNATURE-----
-#MGYCMQDv0JB96cDrSOjehLzhW1DvEPAKq9Zq7OJsHIKaPVZLSv6i6071uq+UCe9x
-#UAl9F9ACMQCUnyf5X7NEPWUvp/cAjVErI9a9RM1su6lIxnIJChtsHon1Gbi5ozDJ
-#QMAB/Q86eno=
+#MGQCMC4X9dq5R+CfludqD7mPrTmn7f4ePPcUdOUo2P9/ubBt7uPE5qRz05GOtryk
+#Iwhd7wIwb/MTrOpImUC4J+guAi3FjFPBCoxx1UlnjVxWtXsV4BmW3VeUrNOKNZhg
+#sDNYR6I9
 #-----END LEGACY SIGNATURE-----
-#Signed Sun Dec 20 03:40:23 UTC 2026
+#Signed Tue Dec 22 23:56:45 UTC 2026
 #-----BEGIN SIGNATURE-----
-#MGUCMA5zYQsoT7SNgQWLLaNnPXCP9qik3ia6Y2TCVbJ6tNf03FkYuF8z3R41uqZ9
-#o5tZSwIxAI4bCa8Eb2l/U8UF3dkfIP6eD+o3DBoIQXd25Bf758O4BJaomZUFp1U1
-#DVPyUe4crg==
+#MGYCMQD6E3FNoFHoEsknSkZSg2H6Qxp6AMfIYkCuU/HH9h2E92pMqNEB686mnWWW
+#QRnBzzUCMQC2Kw2JIu9Kv+W246705kOVF4dy83lSLvHXqkgAByKYQ83vjiVwcVtq
+#fKwUbbkmUa8=
 #-----END SIGNATURE-----
