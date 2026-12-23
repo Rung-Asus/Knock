@@ -116,12 +116,13 @@
 # - Indicated how key enforcement happens in 3.3.8
 # - Added 2nd check for fake code
 # - Improved legacy openssl check
+# - Remove key enforcement if public key is supplied
 #-----------------------------------------------------------------------#
 set -u
 
 readonly version=3.3.7
 readonly REV="$version"
-readonly VERS_TAG="Beta_26122304"
+readonly VERS_TAG="Beta_26122320"
 readonly INTERVAL=5
 readonly MIN_KNOCK_PORT=1024  #Avoid well-known RESERVED ports#
 readonly MULTI_PORT_KNOCK_WAIT=30
@@ -1436,8 +1437,7 @@ local file2="${TEMP_DIR}/legacy_$bn"
 #Locate legacy signature block
 line=$(/bin/grep -n -F "#$signblockleg" $file\
    | tail -n1 | cut -d: -f1)
-
-if [ -z $line ]; then
+if [ -z "$line" ] && ! [ -f "$silentARG" ]; then
 	[ "$silentARG" != "silent" ] && \
 	echo "Error! Legacy signature block not found."
 	return 1
@@ -1518,8 +1518,8 @@ if [ $(wc -c < $sigfile2) -eq $pqsigsize ]; then
 		rm $sigfile
 		sigtype="Post-Quantum Sig"
 	fi
-#else
 #Uncomment after 3.3.7
+#elif ! [ -f "$silentARG" ]; then
 #	[ "$silentARG" != "silent" ] && \
 #	echo "Error! Post quantum signature block not found."
 #	return 1
@@ -4751,15 +4751,16 @@ _ReleaseMutexFLock_
 exit 0
 
 #EOF#
-#Signed Wed Dec 23 04:23:20 UTC 2026
+#Signed Wed Dec 23 20:28:56 UTC 2026
+#Signed Wed Dec 23 20:47:46 UTC 2026
 #-----BEGIN LEGACY SIGNATURE-----
-#MGUCMQDpk/PiCU/ZCE3hg9uEKJalvZ17lWA/W+soyvQzic4i2jRpFfGl27hvvQVo
-#FE5pUHECMDV0Uqnmh7H5NSiTf7pLRiz8oP7Sva5GP8PE8kvvTK22tE+RDsB+SW/M
-#BhKN8iaKjA==
+#MGUCMEI4qQpDHqBVPajo7006/kv/w6ZCxJx69PQu2q82AtmxqQhUEUe4J3nz45zc
+#oye2EAIxANZohxr0Lv9PuIzFrE0AxtU13KERBJNv//EmN0GBmP6WYZsKPv2c8nh0
+#gnfCFAeyww==
 #-----END LEGACY SIGNATURE-----
-#Signed Wed Dec 23 04:23:38 UTC 2026
+#Signed Wed Dec 23 20:47:58 UTC 2026
 #-----BEGIN SIGNATURE-----
-#MGQCMC6lornUM4ueiGsY0WTNRXoVJzkBosbqmvqvVYUzWzwTT9FCfkS/MlbM8bqw
-#bAgNmAIwQBUA17wTsDX2Ew+6vyffVtbh/0JARK8UGHdK4Xep6+uY3jEMx7CipjXY
-#CUGYMCX0
+#MGUCMQDx4sWYypW2vEY5QFk5gNQjqOeI648kkCs9GTQ0JbdTZOA+d1NBnFty5FwP
+#AWPh9pkCMBYZcguO3KsJM3XIcX+4bA1ttq05xWh8L3zUmGe9yvN6Wm1DIlxzOW7t
+#b0MRxn989A==
 #-----END SIGNATURE-----
