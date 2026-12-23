@@ -114,12 +114,13 @@
 # - Added post quantum SLH-DSA-SHA2-128s signature w/ fallback to EC
 #    P-384 for routers with openssl 1.1.1
 # - Indicated how key enforcement happens in 3.3.8
+# - Added 2nd check for fake code
 #-----------------------------------------------------------------------#
 set -u
 
 readonly version=3.3.7
 readonly REV="$version"
-readonly VERS_TAG="Beta_26122223"
+readonly VERS_TAG="Beta_26122323"
 readonly INTERVAL=5
 readonly MIN_KNOCK_PORT=1024  #Avoid well-known RESERVED ports#
 readonly MULTI_PORT_KNOCK_WAIT=30
@@ -1425,6 +1426,7 @@ local bn=$(basename $1)
 local sigfile="${TEMP_DIR}/$bn.sig"
 local sigfile2="${TEMP_DIR}/$bn.sig2"
 local origfile="${TEMP_DIR}/unsigned_$bn"
+local file2="${TEMP_DIR}/legacy_$bn"
 
 #Locate legacy signature block
 line=$(/bin/grep -n -F "#$signblockleg" $file\
@@ -1478,17 +1480,28 @@ if [ $(wc -c < $sigfile2) -eq $pqsigsize ]; then
 	if [ $(openssl version | awk '{print $2}' | head -c 1) -lt 3 ]; then
 
                 #Replace sig with legacy sig
-		cp $origfile $sigfile2
-                line=$(/bin/grep -n -F "#$signblockleg" $sigfile2\
+		cp $origfile $file2
+                line=$(/bin/grep -n -F "#$signblockleg" $file2\
                         | tail -n1 | cut -d: -f1)
 
 		#Repeat extraction of signature and original file
-		offset=$(head -n $((line - 1)) $sigfile2 | wc -c)
-		head -c $offset $sigfile2 > $origfile
-		tail -c +$((offset + 1)) $sigfile2 > $sigfile
+		offset=$(head -n $((line - 1)) $file2 | wc -c)
+		head -c $offset $file2 > $origfile
+		tail -c +$((offset + 1)) $file2 > $sigfile
 
 		#remove comment char # from signing block
 		sed -i 's/^#// ' $sigfile
+
+		#Protect against fake signing block with unallowed embedded code
+		#Re-add comment chars to new signing block
+		sed 's/^/#/' $sigfile > $sigfile2
+		#Verify original + new signing block equals signed file
+		if ! cat $origfile $sigfile2 | cmp -s - $file2; then
+			[ "$silentARG" != "silent" ] && \
+			echo "Bad signature block"
+			return 1
+		fi
+		rm $file2
 
 		#Convert base64 signature to binary
 		openssl base64 -d -in $sigfile -out $sigfile2
@@ -4734,15 +4747,15 @@ _ReleaseMutexFLock_
 exit 0
 
 #EOF#
-#Signed Tue Dec 22 23:56:35 UTC 2026
+#Signed Wed Dec 23 03:38:27 UTC 2026
 #-----BEGIN LEGACY SIGNATURE-----
-#MGQCMC4X9dq5R+CfludqD7mPrTmn7f4ePPcUdOUo2P9/ubBt7uPE5qRz05GOtryk
-#Iwhd7wIwb/MTrOpImUC4J+guAi3FjFPBCoxx1UlnjVxWtXsV4BmW3VeUrNOKNZhg
-#sDNYR6I9
+#MGUCMQCqHCIh0l3pzRDcJh+sWD4fL11jgSp7yYvRQXz/Esc0UEZzww9GX2XlqYGw
+#bB/safUCMBgwpAtUMVfJjpPc0EWI4X33lGBxgDZHFyj0jax5XtxSUrNEL0x7ayJM
+#8IoW9gYjHQ==
 #-----END LEGACY SIGNATURE-----
-#Signed Tue Dec 22 23:56:45 UTC 2026
+#Signed Wed Dec 23 03:39:00 UTC 2026
 #-----BEGIN SIGNATURE-----
-#MGYCMQD6E3FNoFHoEsknSkZSg2H6Qxp6AMfIYkCuU/HH9h2E92pMqNEB686mnWWW
-#QRnBzzUCMQC2Kw2JIu9Kv+W246705kOVF4dy83lSLvHXqkgAByKYQ83vjiVwcVtq
-#fKwUbbkmUa8=
+#MGUCMQCwtEVK7yQPSB83+9qBS9UW+peFtTWMklnMCyCQdHSEesXf5OW43wJS1601
+#DxptfmkCMG/x0ktd3rtR9bS6OSVGs+2XgKqlFh9Frqje1FUKpPBueLf7LXFrN2ba
+#nNpQq7tCpw==
 #-----END SIGNATURE-----
