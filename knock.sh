@@ -115,12 +115,13 @@
 #    P-384 for routers with openssl 1.1.1
 # - Indicated how key enforcement happens in 3.3.8
 # - Added 2nd check for fake code
+# - Improved legacy openssl check
 #-----------------------------------------------------------------------#
 set -u
 
 readonly version=3.3.7
 readonly REV="$version"
-readonly VERS_TAG="Beta_26122323"
+readonly VERS_TAG="Beta_26122304"
 readonly INTERVAL=5
 readonly MIN_KNOCK_PORT=1024  #Avoid well-known RESERVED ports#
 readonly MULTI_PORT_KNOCK_WAIT=30
@@ -1380,10 +1381,14 @@ _VerifySignature_()
 #Verify signature embedded in file sent as parameter with either of two known public keys
 # 	or use public key sent as second parameter
 {
+legacycheck() {
+	openssl list -signature-algorithms 2>/dev/null | grep -q SLH-DSA-SHA2-128s
+	return $?
+}
 ossl() #openssl verify $key $signature $file
 #Only use openssl 3.x syntax if present
 {
-if [ $(openssl version | awk '{print $2}' | head -c 1) -lt 3 ]; then
+if ! legacycheck; then
 	openssl dgst -verify "$1" -keyform PEM -sha256 -signature "$2" "$3" >/dev/null 2>&1
 else
 	openssl pkeyutl -verify -pubin -inkey "$1" -rawin -in "$3" -sigfile "$2" >/dev/null 2>&1
@@ -1477,8 +1482,7 @@ sigtype="Signature\t"
 #Check if SLH-DSA-SHA2-128s sig
 if [ $(wc -c < $sigfile2) -eq $pqsigsize ]; then
 	#If not openssl 3.x, replace with legacy signature in origfile
-	if [ $(openssl version | awk '{print $2}' | head -c 1) -lt 3 ]; then
-
+	if ! legacycheck; then
                 #Replace sig with legacy sig
 		cp $origfile $file2
                 line=$(/bin/grep -n -F "#$signblockleg" $file2\
@@ -4747,15 +4751,15 @@ _ReleaseMutexFLock_
 exit 0
 
 #EOF#
-#Signed Wed Dec 23 03:38:27 UTC 2026
+#Signed Wed Dec 23 04:23:20 UTC 2026
 #-----BEGIN LEGACY SIGNATURE-----
-#MGUCMQCqHCIh0l3pzRDcJh+sWD4fL11jgSp7yYvRQXz/Esc0UEZzww9GX2XlqYGw
-#bB/safUCMBgwpAtUMVfJjpPc0EWI4X33lGBxgDZHFyj0jax5XtxSUrNEL0x7ayJM
-#8IoW9gYjHQ==
+#MGUCMQDpk/PiCU/ZCE3hg9uEKJalvZ17lWA/W+soyvQzic4i2jRpFfGl27hvvQVo
+#FE5pUHECMDV0Uqnmh7H5NSiTf7pLRiz8oP7Sva5GP8PE8kvvTK22tE+RDsB+SW/M
+#BhKN8iaKjA==
 #-----END LEGACY SIGNATURE-----
-#Signed Wed Dec 23 03:39:00 UTC 2026
+#Signed Wed Dec 23 04:23:38 UTC 2026
 #-----BEGIN SIGNATURE-----
-#MGUCMQCwtEVK7yQPSB83+9qBS9UW+peFtTWMklnMCyCQdHSEesXf5OW43wJS1601
-#DxptfmkCMG/x0ktd3rtR9bS6OSVGs+2XgKqlFh9Frqje1FUKpPBueLf7LXFrN2ba
-#nNpQq7tCpw==
+#MGQCMC6lornUM4ueiGsY0WTNRXoVJzkBosbqmvqvVYUzWzwTT9FCfkS/MlbM8bqw
+#bAgNmAIwQBUA17wTsDX2Ew+6vyffVtbh/0JARK8UGHdK4Xep6+uY3jEMx7CipjXY
+#CUGYMCX0
 #-----END SIGNATURE-----
