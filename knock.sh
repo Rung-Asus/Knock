@@ -117,12 +117,13 @@
 # - Added 2nd check for fake code
 # - Improved legacy openssl check
 # - Remove key enforcement if public key is supplied
+# - Simplify legacy key processing, add cli leg key check
 #-----------------------------------------------------------------------#
 set -u
 
 readonly version=3.3.7
 readonly REV="$version"
-readonly VERS_TAG="Beta_26122320"
+readonly VERS_TAG="Beta_26122517"
 readonly INTERVAL=5
 readonly MIN_KNOCK_PORT=1024  #Avoid well-known RESERVED ports#
 readonly MULTI_PORT_KNOCK_WAIT=30
@@ -1432,19 +1433,21 @@ local bn=$(basename $1)
 local sigfile="${TEMP_DIR}/$bn.sig"
 local sigfile2="${TEMP_DIR}/$bn.sig2"
 local origfile="${TEMP_DIR}/unsigned_$bn"
-local file2="${TEMP_DIR}/legacy_$bn"
 
-#Locate legacy signature block
-line=$(/bin/grep -n -F "#$signblockleg" $file\
-   | tail -n1 | cut -d: -f1)
-if [ -z "$line" ] && ! [ -f "$silentARG" ]; then
-	[ "$silentARG" != "silent" ] && \
-	echo "Error! Legacy signature block not found."
-	return 1
+sigtype="Signature\t"
+local line="" signblocksz
+if ! legacycheck || [ "$silentARG" == "leg" ]; then
+	#Locate legacy signature block
+	line=$(/bin/grep -n -F "#$signblockleg" $file\
+   		| tail -n1 | cut -d: -f1)
+	signblocksz=${#signblockleg}
+	sigtype="Pre-Quantum Sig"
+else
+	#Locate normal signature block
+	line=$(/bin/grep -n -F "#$signblock" $file\
+   		| tail -n1 | cut -d: -f1)
+	signblocksz=${#signblock}
 fi
-
-#Locate signature block in file
-local line=$(grep -n -F "#$signblock" $file | tail -n1 | cut -d: -f1)
 if [ -z $line ]; then
 	[ "$silentARG" != "silent" ] && \
 	echo "Error! Signature block not found."
@@ -1454,7 +1457,7 @@ local offset=$(head -n $((line - 1)) $file | wc -c)
 
 #fix for files signed with missing final newline
 local sigline=$(sed -n $line'p' $file)
-offset=$((offset + ${#sigline} - ${#signblock} - 1))
+offset=$((offset + ${#sigline} - $signblocksz - 1))
 
 #Separate out original file and signing block
 head -c $offset $file > $origfile
@@ -1477,49 +1480,16 @@ fi
 openssl base64 -d -in $sigfile -out $sigfile2
 rm $sigfile
 
-sigtype="Signature\t"
-
 #Check if SLH-DSA-SHA2-128s sig
 if [ $(wc -c < $sigfile2) -eq $pqsigsize ]; then
-	#If not openssl 3.x, replace with legacy signature in origfile
-	if ! legacycheck; then
-                #Replace sig with legacy sig
-		cp $origfile $file2
-                line=$(/bin/grep -n -F "#$signblockleg" $file2\
-                        | tail -n1 | cut -d: -f1)
-
-		#Repeat extraction of signature and original file
-		offset=$(head -n $((line - 1)) $file2 | wc -c)
-		head -c $offset $file2 > $origfile
-		tail -c +$((offset + 1)) $file2 > $sigfile
-
-		#remove comment char # from signing block
-		sed -i 's/^#// ' $sigfile
-
-		#Protect against fake signing block with unallowed embedded code
-		#Re-add comment chars to new signing block
-		sed 's/^/#/' $sigfile > $sigfile2
-		#Verify original + new signing block equals signed file
-		if ! cat $origfile $sigfile2 | cmp -s - $file2; then
-			[ "$silentARG" != "silent" ] && \
-			echo "Bad signature block"
-			return 1
-		fi
-		rm $file2
-
-		#Convert base64 signature to binary
-		openssl base64 -d -in $sigfile -out $sigfile2
-		rm $sigfile
-		sigtype="Pre-Quantum Sig"
-	else
-	        #SLH-DSA-SHA2-128s signs hash of file
-		mv $origfile $sigfile
-		sha256sum $sigfile | cut -c1-64 > $origfile
-		rm $sigfile
-		sigtype="Post-Quantum Sig"
-	fi
+	#SLH-DSA-SHA2-128s signs hash of file
+	mv $origfile $sigfile
+	sha256sum $sigfile | cut -c1-64 > $origfile
+	rm $sigfile
+	sigtype="Post-Quantum Sig"
 #Uncomment after 3.3.7
-#elif ! [ -f "$silentARG" ]; then
+#elif legacycheck && ! [ "$silentARG" == "leg" ] && \
+#	   ! [ -f "$silentARG" ]; then
 #	[ "$silentARG" != "silent" ] && \
 #	echo "Error! Post quantum signature block not found."
 #	return 1
@@ -4360,11 +4330,19 @@ then
 	fi
 
 	#See if public key was supplied from command line
-	if [ $# -gt 2 ] && [ -f "$3" ]
-	then
-		echo "Verifying signature of file \"$file\" with public key \"$3\""
-		echo
-		_VerifySignature_ $file "$3"
+	if [ $# -gt 2 ]; then
+		if [ "$3" == "leg" ]; then
+			echo "Verifying legacy signature of file: $file"
+			echo
+			_VerifySignature_ $file "$3"
+		elif [ -f "$3" ]; then
+			echo "Verifying signature of file \"$file\" with public key \"$3\""
+			echo
+			_VerifySignature_ $file "$3"
+		else
+			echo "Error: public key $3 not found"
+			exit 1
+		fi
 	else
 		echo "Verifying signature of file: $file"
 		echo
@@ -4751,16 +4729,15 @@ _ReleaseMutexFLock_
 exit 0
 
 #EOF#
-#Signed Wed Dec 23 20:28:56 UTC 2026
-#Signed Wed Dec 23 20:47:46 UTC 2026
+#Signed Fri Dec 25 17:22:49 UTC 2026
 #-----BEGIN LEGACY SIGNATURE-----
-#MGUCMEI4qQpDHqBVPajo7006/kv/w6ZCxJx69PQu2q82AtmxqQhUEUe4J3nz45zc
-#oye2EAIxANZohxr0Lv9PuIzFrE0AxtU13KERBJNv//EmN0GBmP6WYZsKPv2c8nh0
-#gnfCFAeyww==
+#MGUCMQD7twQzHTR3ChYm3VXJNQvaI5PtFK3nbH/3w9ht5gCMyub9YfmARzvZlktD
+#I4v1Rr8CMENG9FSozYOcgvLlutxHHSukyPPVgJCwGoLlcOSyLmF8KiyVss+tvZdV
+#CcVumCStcw==
 #-----END LEGACY SIGNATURE-----
-#Signed Wed Dec 23 20:47:58 UTC 2026
+#Signed Fri Dec 25 17:23:02 UTC 2026
 #-----BEGIN SIGNATURE-----
-#MGUCMQDx4sWYypW2vEY5QFk5gNQjqOeI648kkCs9GTQ0JbdTZOA+d1NBnFty5FwP
-#AWPh9pkCMBYZcguO3KsJM3XIcX+4bA1ttq05xWh8L3zUmGe9yvN6Wm1DIlxzOW7t
-#b0MRxn989A==
+#MGQCMH/dw6Iwtt2vRhwYNxor/ANTRTd+2omolFhVr0+ty9ghuEX8tghdnwB+fddS
+#0QtmgwIwEO9DJyPBY6MqOwAJMMtWFNv2uPj2hQIhwH2HsMSjulrPgEfXEVEyZnRu
+#uk8wgvxa
 #-----END SIGNATURE-----
