@@ -44,7 +44,7 @@
 #Developed by Rung and Martinski
 #
 #-----------------------------------------------------------------------
-# Last Updated: 2026-Nov-18
+# Last Updated: 2026-Dec-27
 ########################################################################
 
 #Update Log:
@@ -94,13 +94,39 @@
 # 3.2.0
 # - New "Email Notifications" feature.
 # - Removed support for Entware 'screen' utility.
-# 3.2.1
+# 3.3.0
+# - Adding cryptographic signature verificaiton to knock.sh updates
+# 3.3.1
 # - Fixed missing file error
+# 3.3.2
+# - Add option to delete script when declining install
+# 3.3.3
+# - Changed signature format to RSA-PSS padding
+# 3.3.4
+# - Changed signing algorithm to use EC P-256 keys
+# 3.3.5
+# - Removed RSA signatures, added sig verifcation with supplied pub key
+# - Increased reboot wait to 60 seconds
+# 3.3.6
+# - Added P-384 key to prepare for key rotation
+# - Improved signature checking capability of external files
+# 3.3.7
+# - Added post quantum SLH-DSA-SHA2-128s signature w/ fallback to EC
+#    P-384 for routers with openssl 1.1.1
+# - Indicated how key enforcement happens in 3.3.8
+# - Added 2nd check for fake code
+# - Improved legacy openssl check
+# - Remove key enforcement if public key is supplied
+# - Simplify legacy key processing, add cli leg key check
+# 3.3.8
+# - Rolled beta code into stable
+# - Signed SLH key
 #-----------------------------------------------------------------------#
 set -u
-readonly version=3.2.1
+
+readonly version=3.3.8
 readonly REV="$version"
-readonly VERS_TAG="Stable_26111815"
+readonly VERS_TAG="Stable_26122716"
 readonly INTERVAL=5
 readonly MIN_KNOCK_PORT=1024  #Avoid well-known RESERVED ports#
 readonly MULTI_PORT_KNOCK_WAIT=30
@@ -178,6 +204,15 @@ readonly firewallStart="${SCRIPTS_DIR}/firewall-start"
 readonly servicesStart="${SCRIPTS_DIR}/services-start"
 readonly developFlag="${INSTALL_DIR}/develop"
 readonly cm="\xE2\x9C\x94"
+
+#Added for signature verification
+readonly shScriptFileUnverified="${TEMP_DIR}/$shScriptName"
+readonly publickey1="${TEMP_DIR}/pubknock1.pem"
+readonly publickey2="${TEMP_DIR}/pubknock2.pem"
+readonly signblock="-----BEGIN SIGNATURE-----"
+readonly signblockleg="-----BEGIN LEGACY SIGNATURE-----"
+readonly pqsigsize=7856
+sigtype=""
 
 # For Debug Logging of Port Knocks #
 logKnockEnabled=false
@@ -1347,6 +1382,174 @@ CheckFirewall()
 	return 1
 }
 
+_VerifySignature_()
+#Verify signature embedded in file sent as parameter with either of two known public keys
+# 	or use public key sent as second parameter
+{
+legacycheck() {
+	openssl list -signature-algorithms 2>/dev/null | grep -q SLH-DSA-SHA2-128s
+	return $?
+}
+ossl() #openssl verify $key $signature $file
+#Only use openssl 3.x syntax if present
+{
+if ! legacycheck; then
+	openssl dgst -verify "$1" -keyform PEM -sha256 -signature "$2" "$3" >/dev/null 2>&1
+else
+	openssl pkeyutl -verify -pubin -inkey "$1" -rawin -in "$3" -sigfile "$2" >/dev/null 2>&1
+fi
+return $?
+}
+
+#Export public keys
+cat <<EOF > $publickey1
+-----BEGIN PUBLIC KEY-----
+MDAwCwYJYIZIAWUDBAMUAyEA34eBRibjfyXerdhoPPLaMXEYPlecjdcAVWjjI63J
+IDY=
+-----END PUBLIC KEY-----
+EOF
+cat <<EOF > $publickey2
+-----BEGIN PUBLIC KEY-----
+MHYwEAYHKoZIzj0CAQYFK4EEACIDYgAECvYa3FqLkaBjhNPWDAPh/4U++ONiNrWb
+3F5mCvIKK+HMzxpk34W1pku1s1vP+N+wb4giKo8YwAy31lR/Z9zpaesfU7WqdwQm
+dsE4gFttodY8nQCGAkS7LBjBLzv0pigL
+-----END PUBLIC KEY-----
+EOF
+
+local file=$1 #File to be verified with embedded signature
+
+local silentARG=""
+if [ $# -gt 1 ] && [ -n "$2" ]
+then
+	silentARG="$2"
+fi
+
+if ! [ -f $file ]
+then
+	[ "$silentARG" != "silent" ] && \
+	echo "Error! File $file not found."
+	return 1
+fi
+
+#Temporary files
+local bn=$(basename $1)
+local sigfile="${TEMP_DIR}/$bn.sig"
+local sigfile2="${TEMP_DIR}/$bn.sig2"
+local origfile="${TEMP_DIR}/unsigned_$bn"
+
+sigtype="Signature\t"
+local line="" signblocksz
+if ! legacycheck || [ "$silentARG" == "leg" ]; then
+	#Locate legacy signature block
+	line=$(/bin/grep -n -F "#$signblockleg" $file\
+   		| tail -n1 | cut -d: -f1)
+	signblocksz=${#signblockleg}
+	sigtype="Pre-Quantum Sig"
+else
+	#Locate normal signature block
+	line=$(/bin/grep -n -F "#$signblock" $file\
+   		| tail -n1 | cut -d: -f1)
+	signblocksz=${#signblock}
+fi
+if [ -z $line ]; then
+	[ "$silentARG" != "silent" ] && \
+	echo "Error! Signature block not found."
+	return 1
+fi
+local offset=$(head -n $((line - 1)) $file | wc -c)
+
+#fix for files signed with missing final newline
+local sigline=$(sed -n $line'p' $file)
+offset=$((offset + ${#sigline} - $signblocksz - 1))
+
+#Separate out original file and signing block
+head -c $offset $file > $origfile
+tail -c +$((offset + 1)) $file > $sigfile
+
+#remove comment char # from signing block
+sed -i 's/^#// ' $sigfile
+
+#Protect against fake signing block with unallowed embedded code
+#Re-add comment chars to new signing block
+sed 's/^/#/' $sigfile > $sigfile2
+#Verify original + new signing block equals signed file
+if ! cat $origfile $sigfile2 | cmp -s - $file; then
+	[ "$silentARG" != "silent" ] && \
+	echo "Bad signature block"
+	return 1
+fi
+
+#Convert base64 signature to binary
+openssl base64 -d -in $sigfile -out $sigfile2
+rm $sigfile
+
+#Check if SLH-DSA-SHA2-128s sig
+if [ $(wc -c < $sigfile2) -eq $pqsigsize ]; then
+	#SLH-DSA-SHA2-128s signs hash of file
+	mv $origfile $sigfile
+	sha256sum $sigfile | cut -c1-64 > $origfile
+	rm $sigfile
+	sigtype="Post-Quantum Sig"
+#Uncomment after 3.3.7
+#elif legacycheck && ! [ "$silentARG" == "leg" ] && \
+#	   ! [ -f "$silentARG" ]; then
+#	[ "$silentARG" != "silent" ] && \
+#	echo "Error! Post quantum signature block not found."
+#	return 1
+fi
+
+#Verify signature if a public key was supplied
+if [ -f "$silentARG" ]; then
+	echo "Signing key has fingerprint:"
+	openssl pkey -pubin -in $silentARG -outform DER | sha256sum
+	echo
+	echo "Public key info:"
+	openssl pkey -in $silentARG -pubin -text -noout
+	echo
+	echo "Signature size:" $(wc -c < $sigfile2)
+	echo
+	#Verify signature of unsigned file with supplied public key
+	ossl $silentARG $sigfile2 $origfile
+	if [ $? -eq 0 ]; then
+		rm $sigfile2
+		rm $origfile
+		echo "Good signature"
+		return 0
+	else
+		echo "Verification failed!"
+		return 1
+	fi
+fi
+
+#Verify signature of unsigned file with public key 1
+ossl $publickey1 $sigfile2 $origfile
+
+if [ $? -eq 0 ]; then
+	[ "$silentARG" != "silent" ] && \
+	echo "Good signature with key 1"
+else
+        #Verify signature of unsigned file with public key 2
+	ossl $publickey2 $sigfile2 $origfile
+	if [ $? -eq 0 ]; then
+		[ "$silentARG" != "silent" ] && \
+		echo "Good signature with key 2"
+	else
+		[ "$silentARG" != "silent" ] && \
+		echo "Verification failed!"
+		return 1
+	fi
+fi
+rm $sigfile2
+rm $origfile
+return 0
+}
+
+SignatureStatus()
+{
+	_VerifySignature_ $0 silent
+	return $?
+}
+
 #----------------------------------------#
 # Modified by Martinski W. [2026-Jun-06] #
 #----------------------------------------#
@@ -1381,6 +1584,13 @@ ShowStatus()
 	else
 		printf "|Firewall Status: ${REDct}MISSING RULE${CLEARct}. RESTART knock!\t|\n"
 	fi
+	printf "${dashes}\n"
+	if SignatureStatus
+	then
+		printf "|  Verify Status: ${GREENct}Valid $sigtype ${CLEARct}\t|\n"
+	else
+		printf "|  Verify Status: ${REDct}BAD OR MISSING SIGNATURE!${CLEARct}\t|\n"
+	fi
 	printf "${dashes}\n\n"
 	return
 }
@@ -1394,7 +1604,7 @@ _DownloadFileFromRepo_()
    then return 1
    fi
 
-   local srcFilePathURL="${1}/$2"  
+   local srcFilePathURL="${1}/$2"
    local tempFilePathDL="${TEMP_DIR}/${2}.DL.$$.TMP"
    local theDestFName="$2"  theDestFPath="$3"
    local theMsgStr  logMsgStr  tryDLcount=1
@@ -1487,11 +1697,25 @@ UpdateScript()
 	if [ "$updateType" = "-force" ] || PromptYN "Proceed with update? (y/n):"
 	then
 		printf "\nDownloading...\n"
-		if ! _DownloadFileFromRepo_ "$gitURL_REPO" "$shScriptName" "$shScriptFile"
+#		if ! _DownloadFileFromRepo_ "$gitURL_REPO" "$shScriptName" "$shScriptFile"
+		if ! _DownloadFileFromRepo_ "$gitURL_REPO" "$shScriptName" "$shScriptFileUnverified"
 		then
 			printf "\nThe script ${REDct}${shScriptName}${CLEARct} was NOT updated. Download failed.\n"
 			return 1
 		fi
+
+		if _VerifySignature_ "$shScriptFileUnverified" silent
+		then
+			printf "Verify Status: ${GREENct}Valid Signature${CLEARct}\n"
+		else
+			printf "Verify Status: ${REDct}BAD OR MISSING SIGNATURE!${CLEARct}\n"
+			printf "\nThe script ${REDct}${shScriptName}${CLEARct} was NOT updated. Download failed.\n"
+			return 1
+		fi
+
+		#Verification complete, continue with install
+		cp "$shScriptFileUnverified" "$shScriptFile"
+
 		chmod 755 "$shScriptFile"
 		echo "Installing..."
 		$shScriptFile -install "$updateType"
@@ -3705,7 +3929,7 @@ _SetUpServicesStart_()
 		echo >> "$servicesStart"
 	fi
 	sed -i -e "\\~${shScriptFile}~d" "$servicesStart"
-	echo "(sleep 30 && $shScriptFile -daemon) &  #Added by $shScriptName#" >> "$servicesStart"
+	echo "(sleep 60 && $shScriptFile -daemon) &  #Added by $shScriptName#" >> "$servicesStart"
 	chmod 755 "$servicesStart"
 	printf "${cm}\n"
 }
@@ -3754,6 +3978,10 @@ then
 		banner
 		if ! PromptYN "Proceed with installing ${shScriptName}? (y/n):"
 		then
+			if PromptYN "Proceed with deleting file ${shScriptName}? (y/n):"
+			then
+				rm -f "$shScriptFile"
+			fi
 			printf "\nThanks for trying ${shScriptName}!\n"
 			exit 0
 		fi
@@ -3844,7 +4072,8 @@ EOF
 		touch "$profileAdd"
 	fi
 	sed -i -e "\\~${shScriptFile}~d" "$profileAdd"
-	echo "alias knock=\"sh $shScriptFile\"  #Added by $shScriptName#" >> "$profileAdd"
+	#Allow parameters
+	echo "alias knock=\"sh $shScriptFile \$@\"  #Added by $shScriptName#" >> "$profileAdd"
 	chmod 644 "$profileAdd"
 	printf "${cm}\n"
 
@@ -4012,11 +4241,33 @@ then
 		printf "\nThe file ${REDct}${versionFName}${CLEARct} failed to download.\n"
 		exit 1
 	fi
-	if ! _DownloadFileFromRepo_ "$gitURL_REPO" "$shScriptName" "$shScriptFile"
+#	if ! _DownloadFileFromRepo_ "$gitURL_REPO" "$shScriptName" "$shScriptFile"
+	if ! _DownloadFileFromRepo_ "$gitURL_REPO" "$shScriptName" "$shScriptFileUnverified"
 	then
 		printf "\nThe script ${REDct}${shScriptName}${CLEARct} was NOT updated. Download failed.\n"
 		exit 1
 	fi
+
+	#Are we on develop banch (delete check once on stable banch code is signed)
+	if [ -f "$developFlag" ]
+	then
+			if _VerifySignature_ "$shScriptFileUnverified" silent
+			then
+			printf "Verify Status: ${GREENct}Valid Signature${CLEARct}\n"
+			else
+				printf "Verify Status: ${REDct}BAD OR MISSING SIGNATURE!${CLEARct}\n"
+				printf "The script ${REDct}${shScriptName}${CLEARct} was NOT updated. Download failed.\n"
+				return 1
+			fi
+			printf "Proceeding with install..."
+	else
+		printf "Verify Status: ${REDct}BYPASSED${CLEARct}\n"
+		printf "Proceeding with install..."
+	fi
+
+	#Verification complete, continue with install
+	cp "$shScriptFileUnverified" "$shScriptFile"
+
 	chmod 755 "$shScriptFile"
 	$shScriptFile -install -force >/dev/null
 	$shScriptFile -start -nobanner >/dev/null
@@ -4064,6 +4315,38 @@ then
 	_Read_dmesgToKnockLogFile_ "$2"
 	exit $?
 fi
+
+if [ "$1" = "-verify" ]
+then
+	if [ $# -lt 2 ] || [ -z "$2" ]
+	then
+		file=$0
+	else
+		file=$2
+	fi
+
+	#See if public key was supplied from command line
+	if [ $# -gt 2 ]; then
+		if [ "$3" == "leg" ]; then
+			echo "Verifying legacy signature of file: $file"
+			echo
+			_VerifySignature_ $file "$3"
+		elif [ -f "$3" ]; then
+			echo "Verifying signature of file \"$file\" with public key \"$3\""
+			echo
+			_VerifySignature_ $file "$3"
+		else
+			echo "Error: public key $3 not found"
+			exit 1
+		fi
+	else
+		echo "Verifying signature of file: $file"
+		echo
+		_VerifySignature_ $file
+	fi
+	exit $?
+fi
+
 
 if [ "$1" != "-loop" ]
 then
@@ -4442,3 +4725,176 @@ _ReleaseMutexFLock_
 exit 0
 
 #EOF#
+#Signed Sun Dec 27 16:25:48 UTC 2026
+#-----BEGIN LEGACY SIGNATURE-----
+#MGUCMQDdF8CaYn4MKrig/Ro6E2dr9u2SH3U1nL86chrxSsyjsjpN0AI8qxMUchmO
+#RbGsU3wCMAdO0ijL3eQb5Pa/hRqWcdPDVpzIKfSKCeFcRdlgY+ghSEkMcgV6zDxr
+#A6KEB10ABg==
+#-----END LEGACY SIGNATURE-----
+#Signed Sun Dec 27 16:26:07 UTC 2026
+#-----BEGIN SIGNATURE-----
+#S9TZxi2JZOPqhu4Ftq5uNTgw65QNBGLDJrghX/y8amk4l7Lhe8hPg6XTq/k1m0Dn
+#K115ViF/FrpCBpZiffM7CSuUrVpBSXcMwNp4mfBN6TpJWh5I9C0EdMCdZ/7BI87v
+#18d4Gnr1v0L/v7jwFsb0heCukvipFBFNhau0tyhX3z+sYFKBXi0ABbijX4c8rTR/
+#jaRGf6y7OJZzXR/prghmbWikPEOJFdjbdwp/B3w2f/kqXkBPTG6J3EyANl7gZByN
+#Xhm77RNodbC2BVEf5az5MOnOd/3pmQXSY1GMvii9cvV/ahbwXUIHNaAgN8FvcLN6
+#dA2zPIBVd+dceKQzD4WLCwJrjqZrwr5lHZJjtYQxzN0f44YE/lNCM/UUDzezmwxa
+#GemVTbtCRIbpgVV13Hiqe+KthXoIoPn1MozyfkDCPfYXG43ddm1ThwlsL9GL0yEd
+#YA96OF4pIZGsmc4y+q6XRwoEWqwN2zIBgNm0gtPMXL5xhz9ywAtyJvgebv2yt2fN
+#as/PsMAZIFWhPs+s9UQlSb+3oq4D11r3mr7tBdREXMwHbAxLFCHRBDRUS714rgez
+#PnOzUZQ2HCtcCWDSfuFSnQ+oB6BXFCxzMxd2wCBMh+mt5JAbFV7xQ4LDA7+pttj0
+#oXnDLuD6lsEMl2JJzH7XExx73m9RchCZQYNZLKPtignC0J/yj+CqtQBvbS/OLHNM
+#KvUDCh4sIoNYTlVUphTHqLk1zUOHly4D9LdUuJ9FAzx+tx9WAN7bq1f/7nCWCH9o
+#ZAwNMCSBw56Bppv4HU3LknXiENVP8bPLLP2xw/6FYPyC8+F50+EDpx5oJH9MVCUF
+#XUtvvZCIoEYAxWsPT1NcFFyujnx910AYb+99y45wPziCp+I8Fx5R2Pvulo2HcZn2
+#zwQDCzQVw5W3bGBQR8JQ1mXVCZOnnZZOiSCclzHyA7yfHEmwODHsstKOh3DkH7E4
+#8zmF79/mfKM9ulMut9SUGJ4uzyDSYvNJDkWb0AtHSAu7ErgkXBu3qxcZU50XIoxc
+#3fRWylMOG+EpJGjIDeVCy8//FPOiP9bQMZ9iGKKR/x0VN3W6EiVmw1dc7c634Gzh
+#OCAPXHpUHWTmIYRyhAG1aJKTQVN/6tjVbl/h6Es3MyqIm4vYvRz2RJYpt/sIAGGw
+#C9BGcWNKuPVwo2xDgL1uN6KuSvDvrnOEDfGMkxreAA71nY3wFm+sbaXW+X7tr85d
+#/xV5enHmDWmctYxpVNIF2+Dg6yo0JOwAoMdCVsWFdeLhr6LgHeSQM3JH/ci8MmKi
+#P/FLORq6wdhfXStTMjcnzlwzdr8oXujIR1HBNUlw9gH/xu8KzgkJ9QmsaY5SS1Bk
+#JfrXu+FdOdsS25EQC2FDWtCZiesT07KiIfinSa6Ff61jdShx+Ayn+282sznUlUqV
+#KawHYFbwSGcvjYFjJvWm8sLsFbPpaNbKLALJJzKRXvSO6DEgSs526X/vhOFAzDiU
+#x2I5B5ZISwC9Qij86mqlrbrFbprtAnDuup1icxaAGgYegf9xa5lT5/wdsTypAkSh
+#mU0dk5H5W50+nMDWZk3VPr6mENe5p9Ft0yJOuhg2QQwET+uaV2WggIDLraGSw9Xk
+#/mV4Oy5zfPwTETUN6jpryfX5MGUsRRzSVhFGL9dkcccO6KuebtbHbMoJrI4G/Fmt
+#kVkXGhtEOEWJozRbCt+NJD6/eQZMkYP/7T8CJnWTd1R2j3sA9Qpe6je9JLOVJFag
+#aS9frBrqg8kDj/VSulh9IGQC+tHQQFuCtNcB3KdHa5XCXakjr2eVS7nvfkmbor4L
+#ukk8R/TOdJb2dWB1ATGL2YnNojgCr4mbdFAO9Jnif/fKrZSvFwfFWYVehDigRg5N
+#IIarLSfmEVSQUJ+un8ymPkg4wsBxV+mgmvDIxPHgWlwrNJ0JZZouC/c8mKaY5qJA
+#Xnr09trSEfE5IamDs3pu2PjD31hVRB6fhRx+O2iJTRsOyGje+59pIWyVISl4yBNz
+#3qS9KWrLkrYTAk+tRRCqRD0RR0h02sCNcskiVcu2fcC9alqy0nl1G7AeM4uJ3pbu
+#18ydxcL25p8EXMPzKq+5nlF1zXk+gaciAt6ME1BUAw5sU/jzn9VlXIB62vlhVeXI
+#cXaS7ExAL6ojlj3I9hbrpsAyIExahN3H2GjsX0IFUmn8vyxO+0Mo3MRq9T7MzIrK
+#W7AcPMrYJmnb77dJflZPbtRZ0Mcr9jQ0ShlaZx3/+A9Zi5PF5ueVFdxlkO+6YNiL
+#/s+/7+8LU+aEoLqAb7whKlKSe3Ou7SLMt7ft9pwy+3vmxJXSgiRHd9SFd+ili3Kq
+#2V42LQrphA4y5ZjLimlge0rZPeir8a9JxuvZ59E+JX+yUDHWhv0kMlfoJvfRrOub
+#y5n7TLPTK8mGPeOJhBR8jFjY+HgwkY0KbFLLy46Hl9LNz9KhtnSLWdpt42Uz9G8t
+#CI7nihiELxZw0Jq45q9OPCiOkTj7QH615ogB+zHiv06sevjr4t9F2TRf9X6Dddzo
+#AuGvLLCkpEXVsxe8WcF2TDdlggpXeIDswxZrqdqWsQh9a4RiKsp+GbPJ0dN7MK1X
+#pIhUn9gwRteTMKXucewyM9bTW1fOXA88L14nh0yR7pxTDiYFhbcM6JKqgFa9FiRE
+#2ShU/PxHRpe6ZkYjq+659OqzjijiHu8cvfbXDkVDW7kYYiry7nJyVVg71CDi4zx6
+#NuVj2zyYw1hiYxKAkXDw/kPmC4DImOGdZahJ3TY/VAveK6R5we7f5eLBBaxxShwF
+#OGl8Y7JAmpnyrL1h5nQj4o37LaiGtDGxCiBKCfJlM86t9HarKjBa3nE9rWl2VMeQ
+#w8likyhAQ7pn52uoA4TzogPRmwRHY6dXQKdqwDTj5k5O0EXiX9ISjBD6k+FrXEmL
+#zyaCk8t5WyiJllBqngGyMYE/5PRotvV+NYVN3m+TIPAQZJUiVLN052Hn2hHqk7al
+#E4QhuGhAlyMgufvERv4Y5uXdRkIxhe8JUYMJm27IB1V6/aKQE74q7POFw5GStQCr
+#Zn3cqsVmQgyjI1eSXynOD+SJxnnTSflgg7q5+rxO8FeVkvStcnLBGxmLhz51IobP
+#xLqN86/sC4Hciyx3Gz0jpb3ENwZoKwkM94XC4lZjA6RdqMFPPMRgvpUo3gSVDi5R
+#8jYPZtU7dvnEVyqmno3ZZu0POcpGD8OWhbqZkTLD69moeEbUHiP2/2kfvWgyJUT3
+#9nR/IfgfPLIKjNezSSua70NFqFVfar6IEB6rPxLNHCQLGUIP2ktZ5fROvQnzNcmF
+#9eNns3yWfdntozvxpFgmAkCXo8P4H0UX70eIufexpUpE2DqDhWP0/GtfvQUCT96A
+#JKwvvIqpBVZMcB4JjLkW6w21crVpWCPaTN3UzXHI+yzO3SW5SwkKMoYUQxGEiw1Q
+#dZ+m0bsoqtnVYblhkuD/NTUq/sh7UCINS2PH7XrZsrWme3v2sSaF+tjNhc1Wv9E9
+#yzFw/bvt9RQrjT8FyCBaxewdo7bmm1BbcKdeRglKMnXm8YonAfujh5Iwwr6Uebj1
+#IquHKdVyyNkQzqYR7oLh98bohlKRUwhlrkie45fbHGy34xpYY1WGUndgOp45a+RV
+#PZzsqEu3eZmMKMB2ODONFQGkcpyir175/9ZGhqC51+Rf4kGxaFk+4IMZqPJHb0wJ
+#MJ8B96+honcOLsEU2XqLGLVnfnCLe8ic+OgvePuMET+1PF3HRGYa2jmwhJgWkgJa
+#vbkkTpweuk4CMgs1f584VRIMeoLNe5ODPNsfIqA5fSR+LkNeSAKjsCApKoYUFiUA
+#SfkNEQjylZ1q7GNtI5PgmCSOOcNgSjC3bhAGwLck3jbnmr7rQdqSVhO5STd0GFsE
+#yJpE/GLeC74S59wX1swA4ngCkmmxGTZwTZFeAlUjXHyfXtx8KVBSCPO5mEP3wxwM
+#yoOB5c3563V56LllEYGl/T7pglTlavy2ceovW+ne0tafc+ZqZDFQR8eghq2LPlLZ
+#4Tx11t3lO9Q9+19tgW9y3WL/dDYJ3u4i2pvDxu0wVQv6bWOrXMHRiOF6v2oNV1xA
+#Co6P2nBlzmEsqlSUlKkFHzxk6CeKqk8tEPrGxTWAPU4NVoDXClGNhTyyAGbicbFH
+#o/76ojLKBu3R5ghjJo19ORUSwbXIXaEfmyx9E4rcvHmKWRoirBMV2wKvTGfSkIzP
+#rEkVGOxzI/91695T4h14OYIfrGEcBl3+03kjQ3D5ApqVk1/YXOWw0lQRBO29ZP10
+#VJBNR+cpt0fRNg3dwTkTHG89nMrSDKAgXiS+VkG2NCYM48ZF1domSBgG5uttj/Uj
+#bvAOHrFqEZ/h+A05QvMdI1mJQnfBnXB4n85YpAkUa96myGOAQ7+qSBDNCcf0KFBz
+#PrJ9uDny+V0prkqXxHTeau/U03vK2HbbzoheEFS8yLH2fCdOBc2cepA4Sfx04JKE
+#JCiQCGXRHDWydV0Ox/DX80F3ySxATy0COPuqTOVG3NoMU+4qH0OdgBvUusLeOgGW
+#LDCthDFNIrxID3utk9Y+M/I1TvzYUdx07RYwdIy32W16W54LcI+Z4ozWdrZi4OcV
+#gLSGCVwbRkKQnpYREBEu2PpdO8m673qD2B5DJuLNo1fZa4JIfNuIGRbfbuS7ZzRf
+#s26YswDMBtvsYAfMBn5v3CrO/m0/we2ZTy1J4NZ3a9MkNaunkn/iDBOJJdBSEnih
+#Q5dDJ/3XZWkw/Tt7okvp1jgtAzGf9pt3Go73xqYAOc36pLL0WVPe2Dsg3gmBvLrG
+#hX6wfevAKCeNgzmWiUaVuCARqC8G7KGsgk3V5rMu+9MI1UP/5Br5ijGYlPLBiyCi
+#jPItHks8emiLWmXtJpyWLOzvOEzJYT8ldM2ZIA4PMjrMCHp/RJEPxYmnvBDE5jDc
+#wtwri1cOWfH2Ui995u4JbEBhML3JBwBocgqwA67/5QH5svEl2VVs18iCSW9FIhEU
+#ZAH9/tR+B8CH52ug0B/5+D21SkpT85VXBq/GBc+jyPGlUZ+7PrhDB1cYs3VRCkLz
+#DLU3mDgG3mU8aVlvnF8rUL0jNnymh/xaMcYLMptCb+0VRskST90iwss8W7pkVXjm
+#PIw5O+Gboc+Cj75hWGK7GWoalZP9nJOZj8WHWFd2iDWWXRUIhV8YUeBoa8zJj8KZ
+#kMUFochGU/8YDbPkqVg7JKjLlAwNkN/ZSCjHOxpuUVpxlI2SmVvvIKrEzHLcJf91
+#p3uB3GUJN3tM15RNmFrHu0g78H0b4w0X1Kj+L+2x/QC1V46e5/uh8fgze6v2PBMn
+#y7vz5p0RGhu3WkceoszISH5R+ZQZ0z25B3C7JLdeedsOHj9o+POOUmIlkXl1T7l3
+#AfONVphJ5GvJpRHRk/NSi9XYEGfIGUm8wmiFDuqxSqZ3Yjp8+SuAak6gdlEuITt2
+#qoB2DwuVs7ZOvDK3h2l3w7UqJs4FRySTZyEBhxHAaOKr+B98bbo7DJe3UIq64gB7
+#IcU8ee3oJ4bct0Pg04EmMPf2kr7LtzvTUH7X/tHp+0g0/GjY7wzIxgx9gMTH7LWh
+#brgXPS/RsBT+D3QABpNS4kTp1gkcPO8J3U0KqDQwMHxR3homw+9YYMxA41iyFyes
+#TIc1IBgqwbB7gIzK2gs0IQByfKMKPGzIowFoD0OUrAKVNGlgs506hwujfbAMeDTu
+#Dvj6VUYcgklEHOXxOVad9pi6Ok9YwnesUeqX8ZxFV007QqeDC1o/8z0T1QG1K8Lf
+#nqs4S6hjPEWJMo/ZLGtERNggqRO5R3lXtjptBjCvdrAhjgvi7EEEFVlMt2mPawga
+#Za2UIRfl6nI7oixSgVUABgDR90JsMDcc/OJGRRlvHVrmANeJFTG2X0jiL7m7I3q1
+#CdmC1uAIl5kP7VcphYcY1jy9ab1FbOQaS4fQv37PgnSuooWcHh7Of2RKRTnTKmJy
+#Wt5iSJKfMe13rav9/5h9ytdVyUD9+ALRA7CYPoMnFOxfja0Rlh7vLo8AMThxZDEd
+#nO7xOa3QkOAtrwyf18EZsqd92DbK8sgXKIGlByS+mcLF35I4oJKPJrOtOHmMKdzE
+#O5Ch+SSsVfB2N9035g87nVMD/vhaPoZBEPQHh4Yix/o3PjOo/gS35tQsp2mkSwQu
+#q0fC+5O9sabTtFL4eNAQuLcHNFVdbye2qxoacgRlOAoNL1GbZCCXkwbV+nlKxZU+
+#Y5ehG3+jw7R8PSzvtzBUQZ1zB9U4OrrANg2VfkZMhdB4FTc3B4kDVvnGCxixTMHf
+#TS4hX5s7U5B2Gg63mjhrBZvi8aTIKfqeC3EdTZa2dZbiaTwfTnY7xD5GxN70o4MC
+#H7Gw8epbwKyLvUQnkVE/ArrgmkjL32/uyS545BbSzjC1/NuhoaUV/R6LuCxJueek
+#dco3ObXEIE1PYg2uITL4729BiIftK+upHAvGqJVGpVfQQOsmvOHuxq5Bw0TnQDBl
+#HVv9f4pKDTFFOUNdQhvAWqgwJYS8VaNXHwe2oLAMw59M4zGnI6e7gtbrBdMAcFnO
+#rpO3pSZpnbpJl2WFb/vrh1tLT6QbWOiJAgFMrOBM5drYCeoXZ11uBQBuocmX942G
+#MRTJ6B7zZOjMYOOlPEiD614pMGK1BM5qVgaX6AjbAVQFMFX1kFnVtIZViAGk5SAX
+#iwpHJ6/LgqwaH2nu5wrf1cnuoIx6d/eNXcXxpuZIjY1Y0kKvYZU/xdWEpk9ZwrKL
+#bfzJKNsTFznNDIZhDqQ+hSIW6yzHLp5vUf/4IEY6btvfx2uB98xDwuwt66hc5cZc
+#blAfS4fAe1KzAp4PRhfyBlhUNmZ1BFNjJDmCEN5MbjKsT59dySIMqU2EjNa8DAKj
+#0Cv2AVtrvWrVqoYu+sQcz3ZLIx2mxrJqtXhBXzD9eGecucpBpqUx2WCAoin1UHP2
+#hIoLr3gnZbcywp6RU3RUOmE3EHZpsuNR2oN4u9r31jnCG5hoi/7yKeD+kDHn3jLt
+#bVgKLGybBYaQAHerGHMPr03iaeTo3bmXRRdwjRlOhyQVSg1GVzUAkiS/Qr2vs0Nw
+#mf35V/IeXPAfSIjVb5yA4shkCBU9sw3zq4hNxrSi7qGuHcJjBvcH9W6FVAxCBjyp
+#k7Eh0B7ZBw2ouj+nQaS8tMAUiTM1K7122s0Ts0SIAT122vJmhDvBi0duCw4W1E4D
+#kLZM9yXtFbzYA/1Mr/ymlfyfjEwj2nXvFJ1W4aMn54BL0OQc3uoCfNo9zazq/U3N
+#AFCbLfcV6iFqJYXG+ymhCsXl9AhKmv8qM7+h1D9kVqVe/OtbCeFFKCxM9TkC4yQx
+#MFCiac/Slv9xJ+df8tayo9EHltOjHLnu9zl03xTACBTsB/7N0IltK4FzQ4l99irz
+#eGSyGaROGuXlx5qdmriEemugWa6zgRSa9bhv15qNXGc9X4iUbJSjJuEBMOqd8gMd
+#pDdCMLED+Mpq5uAckwJbDXSH5ANz7sWWx1j506VLgoHqWTIZSYN/Usyubl/9i16l
+#2NwnJii/uhA9hMEddWoZgU6jur7spe/xIV8GFj2VcBxLLIi6LrilcVwgurePZhwX
+#cqCQqEdf52/iNV7/cCDtyrbIAOw58gv0eNeQ/qFsqvFEqWNgcBi80pnm7VHx3hKC
+#P1soSfsQRdvVtXVDgSAnkptpCwZ5Vzfdw6r+k8Jb6j+ZPCiPCMJ/IdLEY33BeI+M
+#AdPm4B+wBgtbR9ytAZSCYpW6KtYxj7tDmM/KH8PvOrkOr65fO4ktJYndcpm31Ykd
+#g/1/I8eCI6qJLoXZIyIeCJVpXUV3if6Dy0ZBGQiC9K4/ZRb7EuNtODQHPGGQVvUt
+#5Ihvm+ECO27BhCPLlNGEBKqN7/0Ucdnidk/4HJFQLx1UdB6RUwWMQ7z8ncDhGK5b
+#G/rLjxLDm4m9Fw4gIIJ4/0PrvXOanL13fyFYq8amd18CjGGRhXr6Jf7CffuYVaLn
+#aRtLOKpDK8r3Jg8nFJoxw+EZWWqnRW2M5eozvWUhKsJXu23Gl800dbjRsjR16k6g
+#ywmnd7CPgBI2BMF7LQo+QvAQNQqnvejAasfgUAId4p8zkykN1dih6pJQ/+dR9U9m
+#FRkzokh1SlAQuuZD1ezKl74v6SDcX1B7K3KsbCAQQ1hicsVvrx5sTEbJWKQR4scG
+#u8ptr9dZ5WGR2y2+nrBHgdefJzS42sR/OHsiY4sfNF19zffBTfeqLPfD9TazZStS
+#ZOMdW4wAo2YUD8/JnqN2l7TAHsRMze2XPEJZXlLj/OiAqac7ERyPq98oIERWggdd
+#+3HUOy2o0Fs/e8qDp/zVJ9LJZJlcOA9edmaHdy4Bu+alxKIsugiDZ7SZGgmln657
+#kXVpdKyZMH1AuiE3dcggC1CK8qy4KZtufloch2DVyJ5Gvay3jLY4ZDjvxcC5nKAr
+#tRDnelF/6UVMiyPaFvwdp/NRBeO3+5RWGdbMf+WKI/6GRKJKX9IphH2GoRdVKrS6
+#QgB637VDw2TMLT/u14QawRDqBpPO73pJZHjH9C3KMiREkel0107RbRONdAt2zgPM
+#3SRXLoHko6azRKlGcbBns5Rzv2SSyOOynsKu96xTDqlD7b+E2g3zjq2fCOu7LxKl
+#Y8sl74AQA1wQh3wr6aIbzQB8HFKZkLM+2G8Bf7Zu0lwSTm/oH/RQA4zXRO9zt38Y
+#E6mWak4eS4lIlJyFflT8KcBhluhg99yX22jzhfYohmuhdnrdxaWtywoNspqIFtDA
+#/8YdMmoK7fVaHWIJwNd2ssQqAUzaMVxWqcD3V1IB/EkRheN1dURy0iBxCkwXTzrj
+#I6RXAA1Dl6qcXnbROsAjgnG+lFu7LizgenG9lpt43vj7f3p4nfxkcOfXdE5ZbtY/
+#zmdVP0Q/Jrgg9LSurTkTyHdj6b+a4NJXCszxwR+tHxw/YGmQOCTuRED6LCLm3Em7
+#HK7q3sNT6wPQbkvGtNb/5Kb+4D+4hcXgdgfIl+EHyDysZUPkzQp9rCaeY5ugsoFt
+#f1E7qH9tb6Hojxj1ux2kQKRCdtpQSoB6pRM+rLcfxWYNLZF4uEJfI8/+m0nOW2wD
+#5UbYlG3PBY92nLlxNVeMW9tUCdtJUqwHsDqmCOuPuSOWPzbClkTBXHWcpYgj3OeE
+#/8U7Y04S5wwp5dbZIFoeBNzahZZyVFmB2t6ZYPVaQir4Xe3UZw+0GvdHT1sgE8O8
+#bAAbk7KNb8KAB6IQsn/jiaw4LsXIJijiuwj1aTrTsyqnLymqAh/KeY1/royz9KSQ
+#A7wyivazVNOaxP/jc2rfjcRFZKhAI2MABZDpRUqFyuTUO1YpDP8B2C0Ht55c+Z3k
+#iuSQM2eJSxZM5e1pZDFq5guV+cl5P4YE1UL4nfQagRhfxHwvxm7XGhovFbvdIaSA
+#Bitwf6uCNgziVPjC+S6YtTdrH2kznlf92ucBzBEtkgo1UHR++q9noBJc7bsTDKyL
+#nBvaLqNa8QsnGHO6IA2t3C4tpL3cUrs4sBP4/08RYk/GR9r0ZJMQrCRUkBzDZGd9
+#p/pyB+LzPAfVvBbP1GA6G2FfgDgVMUppbhK/z7hOQxa2IZUBDCZjgslfkSJ4akMi
+#SCacUwBS5yP9CeRn24Nd8x/hGpaDGwIe3L8fQFD5k3YvXRRx/IvQ7o1eH11K4Cq0
+#CYF/dffjpwIMCfD2hK/nizIeOZAbZNvdf+8vd3H4KhCt2JD07BJDB9rPBCMz4DpS
+#BjTPA9eVBAsl5eUIliy2WBNNTVoEclg0NanQFleq6gzW4aT2IGR0EiqeG0lDYpPe
+#NBVg5mUG39nS9FpwHQaPX6fYo2fQLfdRrelhiDSjCXQd11pX06RcOONFkXj3xdwI
+#H0Spz72oYOOMMLiaWNHCNLclJskKZJwFjr1FPBQRiH4eGaDwUh2Ot2nW/qHUNiPn
+#xlQLXj8GxcOVWe/wDk0856yly/GOx/Y8Q2CT/f+ownBFSC0lfdMGMmU2n94D0EHb
+#Ce8DnamSTJX7LisOLR5mtdRiAIxTJjWq1l4UCIFbZ+glkh2hWiDfIf3f5QR77qd6
+#YwMZDyy4ef63sLfTGBDSKwV4ejB4jd0n5ENFJKVlO8lSP+EWm5lsRz8aH6zWz0gw
+#46sYtYqj6V80mGTaCPQvcUPkATVyZ+9JRpxU22RToEPcPNNpUkziXSdisGUYeqr2
+#/gPJpSAn0tTvuYSEZvfBJZaE+R6STRp8EZrpXwqxhA7PbgvwVO5mFy14E/BQ8b/m
+#DxBbpePr4YnoJSdy3x0OPZc0u4OqAB4u1QRFi0ZIAFvGLeJ0bWujEMOvXADlgarf
+#JDUe1I0ajbFPs98ddRceu5lI09879sHdN5GSPxUBRtOq4vpiGUIGjglkoPTngcgy
+#BTcgX0N29/0pPPkQzRHXvmOvIrelq3RewsaAhkLDedcYXRFmi1093unVMF6N35v6
+#2iE4+gwqq2bna6XGBQisRdjDY+hIAw/g9atoQq9WfF2OKy2UcER3wKfcYqvBp1ri
+#yjgTwD5XJiI8LibWja67dqJCq70RftJnw46upjWHcgP1rotpP/Z+FfY3WEfyvub4
+#7Bddiiz1PAcWdGw9Rd6iQOkClELYNF+/ljYXOaUFDYc=
+#-----END SIGNATURE-----
