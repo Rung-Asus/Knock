@@ -1,16 +1,15 @@
 # Knock
 Knock: Router commands for non-admin users
 
-## v3.3.7
-### Updated on 2026-Dec-20
+## v3.3.8
+### Updated on 2026-Dec-27
 ### Signing key has fingerprint:
-08451f592eba16a3fad1d5d23ac6a384320e9c4cf908a65e1c1064b48ae793a4
+2cce299f87d6d0efeae3775f1de4e704d7d6e86757d236a70c0cc46037788221
 
 ## Installation
 ssh into your router and enter the following command:
 
     curl --retry 3 "https://raw.githubusercontent.com/Rung-Asus/Knock/main/knock.sh" -o /jffs/scripts/knock.sh && chmod 755 /jffs/scripts/knock.sh && sh /jffs/scripts/knock.sh -install
-
 
 Next update the **knock.cfg** configuration file stored in the **/jffs/addons/knock.d/** directory:
 
