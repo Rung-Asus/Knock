@@ -1,7 +1,7 @@
 # Knock
 Knock: Router commands for non-admin users
 
-## v3.3.8
+## v3.3.9
 ### Updated on 2026-Dec-27
 ### Signing key has fingerprint:
 2cce299f87d6d0efeae3775f1de4e704d7d6e86757d236a70c0cc46037788221
